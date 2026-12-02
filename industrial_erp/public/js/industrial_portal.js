@@ -4,6 +4,10 @@
 	const $ = (selector) => document.querySelector(selector);
 	const encode = encodeURIComponent;
 	const list = (doctype, preset) => "/industrial-portal?view=list&doctype=" + encode(doctype) + (preset ? "&preset=" + encode(preset) : "");
+	const deskNew = (doctype) => {
+		const slug = String(doctype || "").toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+		return "/app/" + slug + "/new-" + slug + "-1";
+	};
 	const report = (name) => "/industrial-portal?view=report&name=" + encode(name);
 	const escapeHtml = (text) => String(text || "").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
 	const groups = {
@@ -75,8 +79,12 @@
 		User: { columns: ["name", "full_name", "enabled", "last_login"] },
 		Role: { columns: ["name", "desk_access", "disabled"] },
 	};
+	function normalizeRoles(roles) {
+		if (!Array.isArray(roles)) return [];
+		return [...new Set(roles.map((role) => typeof role === "string" ? role : role && (role.role || role.name || role.value)).filter((role) => typeof role === "string").map((role) => role.trim()).filter(Boolean))];
+	}
 	function classify(roles) {
-		const set = new Set(roles);
+		const set = new Set(normalizeRoles(roles));
 		if (set.has("System Manager") || set.has("Administrator")) return ["crm", "purchase", "sales", "production", "service", "hr", "management", "admin"];
 		if (set.has("Purchase User") || set.has("Purchase Manager")) {
 			const purchaseRoles = ["purchase"];
@@ -91,7 +99,7 @@
 		if (["Maintenance Manager", "Maintenance User", "Asset Manager"].some((role) => set.has(role))) result.push("service");
 		if (["HR Manager", "HR User", "Payroll Manager", "Payroll User", "Employee Self Service"].some((role) => set.has(role))) result.push("hr");
 		if (["Accounts Manager", "Accounts User", "Auditor"].some((role) => set.has(role))) result.push("management");
-		return result.length ? result : ["sales"];
+		return result;
 	}
 	function renderNav(kinds) {
 		const buckets = [
@@ -118,7 +126,7 @@
 		$("#portal-nav").innerHTML = navItems.join("");
 	}
 	function renderReports(roles) {
-		const roleSet = new Set(roles);
+		const roleSet = new Set(normalizeRoles(roles));
 		const isAdmin = roleSet.has("System Manager") || roleSet.has("Administrator");
 		const purchaseOnly = (roleSet.has("Purchase User") || roleSet.has("Purchase Manager")) && !isAdmin;
 		const visible = reportCatalog.filter((item) => (isAdmin || item.all || item.roles.some((role) => roleSet.has(role))) && !(purchaseOnly && item.area !== "purchase"));
@@ -199,7 +207,10 @@
 		$("#page-crumb").textContent = view === "notifications" ? "Notifications" : (params.get("doctype") || params.get("name") || view).replaceAll("_", " ");
 		page.innerHTML = `<div class="custom-page-loading">Loading workspace…</div>`;
 		if (view === "list") renderList(params.get("doctype"), params.get("preset"));
-		else if (view === "new") renderForm(params.get("doctype"));
+		else if (view === "new") {
+			const doctype = params.get("doctype");
+			window.location.replace(params.get("preset") === "returns" ? "/app/" + encode(doctype.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")) : deskNew(doctype));
+		}
 		else if (view === "record") renderRecord(params.get("doctype"), params.get("name"));
 		else if (view === "notifications") renderNotifications();
 		else if (view === "report") renderReport(params.get("name"));
@@ -222,7 +233,8 @@
 		if (!doctype) { page.innerHTML = `${pageHeader("Choose a workspace", "Select an area from your role menu.")}`; return; }
 		const canCreate = Boolean(schema.fields);
 		const actionLabel = preset === "returns" ? "New Sales Return" : "New " + doctype;
-		const action = canCreate ? `<a class="button button-primary" href="${escapeHtml("/industrial-portal?view=new&doctype=" + encode(doctype) + (preset ? "&preset=" + encode(preset) : ""))}">${escapeHtml(actionLabel)} <span>＋</span></a>` : "";
+		const actionHref = preset === "returns" ? "/app/" + encode(doctype.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")) : deskNew(doctype);
+		const action = canCreate ? `<a class="button button-primary" href="${escapeHtml(actionHref)}">${escapeHtml(actionLabel)} <span>＋</span></a>` : "";
 		const pageTitle = preset === "returns" ? "Sales Returns" : doctype + "s";
 		page.innerHTML = `${pageHeader(pageTitle, "Browse and manage " + doctype + " records.", action)}<div class="list-toolbar"><input id="record-search" class="portal-input search-input" type="search" placeholder="Search loaded records"><span id="record-count" class="record-count"></span></div><div id="list-message"></div><div class="data-table-wrap"><table class="data-table"><thead><tr>${schema.columns.map((field) => `<th>${escapeHtml(field.replaceAll("_", " "))}</th>`).join("")}<th></th></tr></thead><tbody id="record-rows"><tr><td colspan="${schema.columns.length + 1}">Loading records…</td></tr></tbody></table></div><button class="button button-secondary load-more-button" id="load-more" type="button" hidden>Load more records</button><a class="back-link" href="/industrial-portal">← Back to overview</a>`;
 		try {
@@ -409,12 +421,21 @@
 			const who = await fetch("/api/method/frappe.auth.get_logged_user", { credentials: "same-origin" });
 			const user = (await who.json()).message;
 			if (!user || user === "Guest") { window.location.replace("/industrial-login"); return; }
-			let roles = (window.frappe && frappe.boot && frappe.boot.user && frappe.boot.user.roles) || [];
+			let roles = normalizeRoles(window.frappe && frappe.boot && frappe.boot.user && frappe.boot.user.roles);
 			let fullName = user.split("@")[0].replace(/[._-]/g, " ");
 			const profileResponse = await fetch("/api/method/frappe.client.get?doctype=User&name=" + encode(user), { credentials: "same-origin" });
 			if (profileResponse.ok) {
 				const profile = (await profileResponse.json()).message;
-				if (profile) { fullName = profile.full_name || profile.first_name || fullName; if (!roles.length) roles = (profile.roles || []).map((item) => item.role); }
+				if (profile) {
+					fullName = profile.full_name || profile.first_name || fullName;
+					roles = normalizeRoles([...roles, ...normalizeRoles(profile.roles)]);
+				}
+			}
+			// Some Frappe versions expose role rows differently in the boot object and User document.
+			// Resolve the signed-in account's roles explicitly before classifying the workspace.
+			if (!roles.length) {
+				const rolesResponse = await fetch("/api/method/frappe.core.doctype.user.user.get_roles?uid=" + encode(user), { credentials: "same-origin" });
+				if (rolesResponse.ok) roles = normalizeRoles((await rolesResponse.json()).message);
 			}
 			const kinds = classify(roles);
 			const display = kinds.map((kind) => groups[kind].label).join(" · ");

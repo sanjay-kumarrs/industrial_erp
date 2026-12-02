@@ -12,7 +12,7 @@
  "idx": 0,
  "is_standard": "Yes",
  "letter_head": null,
- "modified": "2026-11-19 17:45:53.064908",
+ "modified": "2026-11-26 00:29:28.378983",
  "modified_by": "Administrator",
  "module": "Industrial Erp",
  "name": "Salesperson Monthly Target Report",
@@ -30,6 +30,12 @@
   },
   {
    "role": "Employee Self Service"
+  },
+  {
+   "role": "Sales User"
+  },
+  {
+   "role": "Sales Manager"
   }
  ],
  "snapshot_report": 0,
